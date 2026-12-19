@@ -1,0 +1,11 @@
+{
+  "name": "template",
+  "width": 1440,
+  "height": 1800,
+  "fps": 60,
+  "frames": 480,
+  "loop": false,
+  "shutter": 0.5,
+  "render": { "sub": 16, "res": "1x", "chunks": 4 },
+  "music": { "bpm": 84, "key": "D major", "meter": "4/4", "style": "felt-piano-calm", "sections": [ { "t": 0, "name": "intro" }, { "t": 4.9, "name": "fall" }, { "t": 6.3, "name": "end" } ] }
+}

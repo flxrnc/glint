@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Glint film</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<script type="importmap">{ "imports": { "three": "./engine/vendor/three.module.js", "three/addons/": "./engine/vendor/addons/" } }</script>
+</head><body>
+<script type="module">
+// Starter film: a brass spinning top on an oiled walnut table, a low late sun through a window (ENV.stage 'tabletop-window').
+// Frame 0 already moves (the top spins, the camera drifts). It wobbles, falls with a knock, bounces twice on its rim,
+// rolls round its tip to rest on its side; the camera settles and holds. In a loop project (film.json loop: true) it never
+// falls: it spins and precesses a whole number of turns per loop under a periodic orbit, so the last frame runs into frame 0.
+// Contact is exact by construction: the top is posed about its tip, and the tip is always on the table (y = 0).
+// Everything below is a pure function of t: no Math.random, no Date, no state carried between frames.
+import * as THREE from 'three';
+import { createFilm, cameraPath, handheld, loopNoise, lathe, canvasTex, mkC, clamp, lerp, s5, eic, TAU, DEG } from './engine/glint.js';
+import * as M from './engine/materials.js';
+import * as ENV from './engine/env.js';
+
+const F = await createFilm();
+const { scene, LEN, LOOP } = F;
+
+// ---------------------------------------------------------------- timeline (seconds); the action keeps its pace if the film is longer
+const TF = Math.max(3, LEN - 4.2);     // the top starts to fall
+const TH = TF + .55;                   // the rim hits the table: knock
+const B1 = TH + .20, B2 = B1 + .13;    // two small bounces land
+const TS = TH + 1.15;                  // it stops rolling
+const TE = TS + .5;                    // the camera has settled: hold to the end (2 s at 8 s)
+
+// ---------------------------------------------------------------- world: one art-directed stage (light, reflections, table, wall, look)
+// an oiled walnut table top by a window: a low warm sun from the left through the panes, a cool fill, a long soft shadow.
+// Other stages: 'gallery-day', 'colour-studio' ({ color }), 'studio-dark', 'night-warm'. scale = the set size in metres.
+const STAGE = ENV.stage(F, 'tabletop-window', { scale: .35, target: [0, .03, 0], surface: 'walnut' });
+
+// the brass top: body, stem, knob (one lathe), and an enamelled crown disc with a spiral, so the spin reads
+const K = 1.3, P = [[.0001, 0], [.0010, .0008], [.010, .0082], [.022, .0178], [.0328, .0262], [.0364, .0286], [.0358, .0322], [.0336, .0352], [.0312, .0368], [.0300, .0372], [.0110, .0372],
+  [.0062, .0380], [.0050, .0392], [.0050, .0600], [.0068, .0612], [.0072, .0640], [.0062, .0662], [.0001, .0668]];
+const brass = M.brass({ roughness: .2, brushed: .9, scale: 3, smudge: .35 });
+const top = new THREE.Group(), spinner = new THREE.Group(); top.add(spinner); top.name = 'top';
+const body = new THREE.Mesh(lathe(P, 192), brass); body.name = 'topBody'; spinner.add(body);
+const crownC = mkC(1024, 1024), X = crownC.getContext('2d');
+X.fillStyle = '#f1e8d6'; X.fillRect(0, 0, 1024, 1024); X.translate(512, 512);
+for (let i = 0; i < 6; i++) { X.beginPath(); for (let k = 0; k <= 60; k++) { const r = 36 + k * 8, a = i * TAU / 6 + k * .045; X.lineTo(r * Math.cos(a), r * Math.sin(a)); } for (let k = 60; k >= 0; k--) { const r = 36 + k * 8, a = i * TAU / 6 + k * .045 + .62; X.lineTo(r * Math.cos(a), r * Math.sin(a)); } X.closePath(); X.fillStyle = i % 2 ? '#a3261f' : '#163a66'; X.fill(); }
+const crownM = M.lacquer({ color: '#ffffff', roughness: .28 }); crownM.map = canvasTex(crownC);
+const crown = new THREE.Mesh(new THREE.RingGeometry(.0105, .0298, 128, 1), crownM); crown.rotation.x = -Math.PI / 2; crown.position.y = .03728; spinner.add(crown);
+spinner.scale.setScalar(K);   // the profile is in metres; K sizes the whole top
+F.shadow(top); scene.add(top);
+// resting tilt: the first profile point to reach the table when it leans over (the rim). Exact: rim on the table, tip on the table.
+const RIM = P.reduce((b, p) => p[0] > .0005 && Math.atan2(p[1], p[0]) < Math.atan2(b[1], b[0]) ? p : b, [1, 1e3]);
+const RIM_R = RIM[0] * K, RIM_H = RIM[1] * K, TILT_REST = Math.atan2(RIM_H, RIM_R), ROLL = Math.hypot(RIM_R, RIM_H);
+
+// ---------------------------------------------------------------- motion (integrated once into tables, then looked up: still a pure function of t)
+const DT = 1 / 1200, NT = Math.ceil((LEN + .2) / DT) + 2, PSI = new Float32Array(NT), PHI = new Float32Array(NT);
+const omega = t => TAU * lerp(9.5, 2.2, s5(0, TF + .2, t) * .35 + eic(clamp((t - TF + 1.6) / 1.8)) * .65);   // spin, rev/s -> rad/s
+const prec = t => t < TH ? TAU * (.35 + 1.6 * eic(clamp((t - TF + 1.2) / 1.75))) : TAU * 1.95 * Math.exp(-(t - TH) * 2.6) * (1 - s5(TS - .35, TS, t));   // precession; after the hit: rolling round the tip
+// true rolling after the hit: the rim travels the same arc on the table as round the body (phi' * RIM_R = -psi' * ROLL)
+for (let i = 1; i < NT; i++) { const t = (i - .5) * DT, pr = prec(t); PSI[i] = PSI[i - 1] + pr * DT; PHI[i] = PHI[i - 1] + (t < TH ? omega(t) : -pr * ROLL / RIM_R) * DT; }
+const look = (A, t) => { const x = clamp(t, 0, LEN + .19) / DT, i = Math.floor(x), f = x - i; return A[i] + (A[Math.min(i + 1, NT - 1)] - A[i]) * f; };
+// tilt from upright: a small wobble while it spins, the fall (accelerating), two bounces off the rim, then exactly the resting tilt
+function tilt(t) {
+  if (t < TF) return (2.2 + 4.5 * s5(0, TF, t) + .7 * Math.sin(TAU * 3.1 * t)) * DEG;
+  if (t < TH) { const a = (2.2 + 4.5 + .7 * Math.sin(TAU * 3.1 * TF)) * DEG; return lerp(a, TILT_REST, eic((t - TF) / (TH - TF))); }
+  const arc = (a, b, h) => t >= a && t < b ? 4 * h * (t - a) * (b - t) / ((b - a) * (b - a)) : 0;
+  return TILT_REST - arc(TH, B1, 5.5 * DEG) - arc(B1, B2, 2.0 * DEG);
+}
+// the tip wanders on a small loop while spinning and is still by the time it falls (it stays on the table: y = 0)
+const tipAt = t => { const u = 1 - Math.pow(1 - clamp(t / TF), 2), a = 2.6 * u * TAU * .5; return [.011 * Math.sin(a) - .004, 0, .008 * Math.sin(2 * a) + .002]; };
+const _a = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+const lean = t => { const psi = look(PSI, t) + .9; return [Math.cos(psi), Math.sin(psi)]; };   // the direction it leans to (on the table)
+// the loop version: whole numbers of spins, precessions and wobbles per loop, so position AND speed match at the seam
+const NS = Math.max(1, Math.round(8 * LEN)), NP = Math.max(1, Math.round(.45 * LEN)), NW = Math.max(1, Math.round(3.1 * LEN));
+const loopTip = t => { const a = TAU * NP * t / LEN; return [.006 * Math.sin(a) - .002, 0, .004 * Math.sin(2 * a) + .001]; };
+const loopLean = t => { const psi = TAU * NP * t / LEN + .9; return [Math.cos(psi), Math.sin(psi)]; };
+F.animate(t => {
+  const [cx, cz] = LOOP ? loopLean(t) : lean(t); _a.set(cz, 0, -cx);   // axis = up x lean direction
+  const tl = LOOP ? (5 + .7 * Math.sin(TAU * NW * t / LEN) + .8 * loopNoise(t, LEN, 3, .3)) * DEG : tilt(t);
+  top.quaternion.setFromAxisAngle(_a, tl); spinner.quaternion.setFromAxisAngle(UP, LOOP ? TAU * NS * t / LEN : look(PHI, t)); top.position.set(...(LOOP ? loopTip(t) : tipAt(t)));
+});
+// grounding: a tight dark pool at the tip, and once it lies down a long soft one under the body, along it
+ENV.contactShadow(F, top, { size: .022, opacity: .7, y: 0, lift: .03 });
+const restK = t => LOOP ? 0 : s5(TF + .25, TH, t);
+ENV.contactShadow(F, top, { size: .05, stretch: [1.9, .8], opacity: .55, y: 0, lift: 1, amount: restK,
+  point: t => { const p = tipAt(t), [cx, cz] = lean(t); return [p[0] + cx * ROLL * .55, 0, p[2] + cz * ROLL * .55]; }, angle: t => { const [cx, cz] = lean(t); return Math.atan2(-cz, cx); } });
+F.keepAbove(top, 0, { name: 'top above table', tol: .0003 });
+F.addCheck('tip on table', t => Math.abs((LOOP ? loopTip : tipAt)(t)[1]) > 1e-6 ? 'tip left the table' : null);
+
+// ---------------------------------------------------------------- camera: 85 mm, shallow; a slow arc while it spins, locked for the fall, one move into the held end
+const rest = tipAt(LEN), [rx, rz] = lean(LEN); const path = cameraPath([
+  { t: 0, target: [-.003, .042, .002], az: -30, el: 15, dist: .74, mm: 85, fstop: 5.6, shift: [0, -70] },
+  { t: TF - .5, az: -4, el: 16, dist: .66 },
+  { t: TF, hold: 1, az: 0, el: 17, dist: .64 },
+  { t: TH + .25, hold: 1, az: 2, el: 18, dist: .64 },
+  { t: TE, hold: 1, target: [rest[0] + rx * ROLL * .45, .022, rest[2] + rz * ROLL * .45], az: 16, el: 26, dist: .62, fstop: 6.3, shift: [0, -60] },
+  { t: LEN, hold: 1 },
+]);
+const loopCam = F.orbitLoop({ target: [-.002, .04, .001], az: -14, el: 16, dist: .7, mm: 85, fstop: 5.6, sweep: 16, bob: 2, breathe: .03, shift: [0, -70] });
+F.camera(LOOP ? t => handheld(loopCam(t), t, .6, 7, LEN)
+  : t => handheld(path(t), t, .8 * (1 - s5(TF - .6, TF, t)) + .3 * s5(TH, TH + .4, t) * (1 - s5(TS, TE, t))));
+
+// ---------------------------------------------------------------- sound cues: one per visible action, from the same times as the picture
+if (LOOP) { for (let k = 0; k < NP; k++) F.cue(.25 + k * LEN / NP, 'ting', { gain: .5 }); }   // one soft ting per precession turn
+else {
+F.cue(TF + .05, 'whoosh', { gain: .5, speed: .6 });
+F.cue(TH, 'tock', { gain: 1 });
+F.cue(B1, 'click', { gain: .7 });
+F.cue(B2, 'click', { gain: .45 });
+F.cue(TS - .05, 'ting', { gain: .6 });
+}
+
+F.setLook({ grain: .010 });   // the stage set exposure, tone and vignette; change any of them here
+await F.start();
+</script></body></html>

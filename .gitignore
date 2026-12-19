@@ -1,0 +1,14 @@
+# film outputs and render chunks
+out/
+chunks/
+*.mkv
+*.part.mkv
+
+# dependencies and caches
+node_modules/
+__pycache__/
+*.pyc
+
+# OS files
+.DS_Store
+Thumbs.db
