@@ -6,7 +6,7 @@ One sentence in, a finished film out: a crafted object, real materials and light
 <p align="center"><a href="assets/promo.mp4"><img src="assets/promo.gif" alt="Glint launch film: a beam of light splits into ribbons that carry what Glint does" width="100%"></a><br><sub>Launch film (32 s, with sound): <a href="assets/promo.mp4">assets/promo.mp4</a></sub></p>
 
 ```bash
-npx skills add Florencvv/glint
+npx skills add flxrnc/glint
 ```
 
 ## Quick start
